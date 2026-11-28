@@ -1,6 +1,6 @@
 <div align="center">
 
-<h1><img src="crates/app/assets/icon.svg" width="48" align="center" alt=""> Respite</h1>
+<h1><img src="crates/app/assets/icon.svg" width="48" align="top" alt=""> Respite</h1>
 
 **A fast, text-first REST client. Requests are plain `.http` files.**
 
