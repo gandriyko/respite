@@ -6,6 +6,8 @@
 #   scripts/bundle-macos.sh --universal → arm64 + x86_64 in one binary
 #                                         (needs: rustup target add x86_64-apple-darwin aarch64-apple-darwin)
 #
+# CFBundleVersion (the build number) is the git commit count, 0 outside a git checkout.
+#
 # The bundle is signed ad-hoc, which is enough to run it on this Mac. Distributing it to
 # other Macs needs a Developer ID signature and notarization (open question in the spec).
 set -euo pipefail
@@ -22,6 +24,10 @@ for arg in "$@"; do
 done
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/app/Cargo.toml | head -n1)
+build=$(git rev-list --count HEAD 2>/dev/null || echo 0)
+export RESPITE_BUILD="$build" # shown in About
+RESPITE_BUILD_DATE=$(date +%Y-%m-%d)
+export RESPITE_BUILD_DATE
 app=target/release/Respite.app
 
 if $universal; then
@@ -56,7 +62,7 @@ cat >"$app/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>Respite</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${version}</string>
-  <key>CFBundleVersion</key><string>${version}</string>
+  <key>CFBundleVersion</key><string>${build}</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -74,5 +80,5 @@ if $install; then
   echo "Installed /Applications/Respite.app"
 fi
 
-echo "Built $app ($version)"
+echo "Built $app ($version, build $build)"
 echo "CLI from the bundle: $app/Contents/MacOS/respite run api.http --env dev"

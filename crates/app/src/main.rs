@@ -46,7 +46,7 @@ actions!(
         RunRequest, SmartPaste, PasteCurl, CopyAsCurl, SaveFile, CloseTab, ToggleSidebar, NextTab, OpenSettings, AddFiles, Import, Quit,
         NextEnvironment, ToggleHistory, InsertFile, RunAll, RunSelected, RepeatLast, CancelRequests, GoToFile, GoToRequest,
         CommandPalette, PrevRequest, NextRequest, QuickFix, RenameSymbol, GoToWorkspaceRequest, FocusEditor, FocusResponse,
-        ExpandTemplate, CopyJsonPath, ToggleResponse, ToggleSplit, ShowHelp, ClearAuthTokens
+        ExpandTemplate, CopyJsonPath, ToggleResponse, ToggleSplit, ShowHelp, ClearAuthTokens, About
     ]
 );
 
@@ -1388,6 +1388,7 @@ impl Render for Respite {
             .on_action(cx.listener(|this, _: &ToggleHistory, _, cx| this.toggle_history(cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &ShowHelp, window, cx| this.show_help(window, cx)))
+            .on_action(cx.listener(|_, _: &About, window, cx| show_about(window, cx)))
             .on_action(cx.listener(|this, _: &ClearAuthTokens, window, cx| {
                 this.executors.values().for_each(|e| e.clear_tokens());
                 window.push_notification("OAuth 2.0 tokens of this environment cleared", cx);
@@ -1452,11 +1453,36 @@ impl Respite {
     }
 }
 
+/// The build number and date are set by `scripts/bundle-macos.sh`; a plain cargo build has none.
+fn show_about(window: &mut Window, cx: &mut App) {
+    let version = env!("CARGO_PKG_VERSION");
+    let mut text = match option_env!("RESPITE_BUILD") {
+        Some(build) => format!("Version {version} ({build})"),
+        None => format!("Version {version}"),
+    };
+    if let Some(date) = option_env!("RESPITE_BUILD_DATE") {
+        text = format!("{text} · built {date}");
+    }
+    window.open_dialog(cx, move |dialog, _, _| {
+        let about = gpui_component::v_flex()
+            .gap_2()
+            .child("A fast, text-first REST client. Requests are plain .http files.")
+            .child("Desktop app · CLI · MCP server for AI agents")
+            .child("Write a request, run it, read the response. No forms, no cloud, no lock-in.")
+            .child(text.clone());
+        dialog.title("Respite").w(px(420.)).child(about).footer(
+            h_flex().w_full().justify_end().child(Button::new("about-ok").label("OK").primary().on_click(|_, window, cx| window.close_dialog(cx))),
+        )
+    });
+}
+
 /// macOS menu bar (Linux has none); shortcuts shown come from the keymap.
 fn set_menus(cx: &mut App) {
     use gpui_component::input::{Copy, Cut, Paste, Redo, Search, SelectAll, Undo};
     cx.set_menus([
         Menu::new("Respite").items([
+            MenuItem::action("About Respite", About),
+            MenuItem::separator(),
             MenuItem::action("Settings…", OpenSettings),
             MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
@@ -1555,6 +1581,7 @@ fn commands() -> Vec<(&'static str, Box<dyn Action>)> {
         ("Settings…", Box::new(OpenSettings)),
         ("Syntax Reference", Box::new(ShowHelp)),
         ("Clear OAuth 2.0 Tokens", Box::new(ClearAuthTokens)),
+        ("About Respite", Box::new(About)),
         ("Quit Respite", Box::new(Quit)),
     ]
 }

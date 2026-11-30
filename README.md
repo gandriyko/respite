@@ -334,6 +334,8 @@ scripts/bundle-macos.sh       # target/release/Respite.app
 scripts/make-icon.sh          # crates/app/assets/icon.svg → Respite.icns
 ```
 
+The bundle's build number (`CFBundleVersion`) is the git commit count, also shown in About Respite next to the build date; the version comes from `crates/app/Cargo.toml`.
+
 `scripts/bundle-macos.sh --universal` builds for both Apple Silicon and Intel and needs rustup instead of Homebrew's `rust`:
 
 ```sh
