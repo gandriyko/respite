@@ -502,7 +502,24 @@ impl Respite {
         }
     }
 
-    /// Header (title + Run; status + runs + actions), tabs, then the tab's content.
+    /// Send, or Stop while the request under the cursor runs: in the file's toolbar over the
+    /// editor and the response.
+    pub(crate) fn run_button(&self, cx: &Context<Self>) -> Button {
+        let active = self.doc().and_then(|d| d.active.map(|l| (d, l)));
+        let running = active.is_some_and(|(d, l)| matches!(d.status.get(&l), Some(Status::Running)));
+        Button::new("run")
+            .label(if running { "◼ Stop" } else { "▶ Run" })
+            .primary()
+            .small()
+            .disabled(active.is_none())
+            .tooltip(if running { "Stop" } else { "Run the request (Cmd+Enter)" })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let Some((ix, line)) = this.current.zip(this.doc().and_then(|d| d.active)) else { return };
+                if running { this.cancel(ix, line, cx) } else { this.send(ix, vec![line], window, cx) }
+            }))
+    }
+
+    /// Header (title, Pin; status + runs + actions), tabs, then the tab's content.
     pub(crate) fn response_panel(&self, cx: &Context<Self>) -> AnyElement {
         let t = cx.theme();
         let muted = t.muted_foreground;
@@ -547,7 +564,7 @@ impl Respite {
             }
         };
         let icon = |svg: &'static [u8]| Icon::default().data(svg);
-        // Pin: keep this response on screen; next to Run because both are about the panel itself.
+        // Pin: keep this response on screen.
         let pin = (matches!(status, Some(Status::Done(_))) && !self.show_history).then(|| {
             let (pinned, current) = (self.pinned.is_some(), shown.clone());
             Button::new("pin")
@@ -559,19 +576,6 @@ impl Respite {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.pinned = if this.pinned.is_some() { None } else { current.clone() };
                     cx.notify();
-                }))
-        });
-        // Re-run / stop the request under the cursor; not on the History page or while pinned.
-        let running = matches!(status, Some(Status::Running));
-        let run = (!self.show_history && self.pinned.is_none() && shown.is_some()).then(|| {
-            Button::new("response-run")
-                .label(if running { "◼ Stop" } else { "▶ Run" })
-                .primary()
-                .small()
-                .tooltip(if running { "Stop" } else { "Run again (Cmd+Enter)" })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    let Some((ix, line)) = this.current.zip(this.doc().and_then(|d| d.active)) else { return };
-                    if running { this.cancel(ix, line, cx) } else { this.send(ix, vec![line], window, cx) }
                 }))
         });
         // This request's earlier runs: ‹ Run 3 of 5 · 15:17:01 › and Compare with the previous one.
@@ -665,7 +669,7 @@ impl Respite {
             .flex_none()
             .gap_1()
             .pb_3()
-            .child(div().h(px(28.)).flex().items_center().gap_1().child(title).children(pin).children(run))
+            .child(div().h(px(28.)).flex().items_center().gap_1().child(title).children(pin))
             .child(div().h(px(24.)).flex().items_center().justify_between().gap_2().child(left).children(tools))
             .children(history);
         let panel = div().size_full().px_3().pt_2().flex().flex_col().gap_1().bg(t.background).child(head);

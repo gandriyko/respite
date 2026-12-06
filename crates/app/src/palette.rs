@@ -1,5 +1,5 @@
 //! Navigation: one search dialog for Cmd+P (files), Cmd+Shift+O (requests in the file) and
-//! Cmd+Shift+P (commands); Alt+↑/↓ between requests; the breadcrumb bar above the editor.
+//! Cmd+Shift+P (commands); Alt+↑/↓ between requests.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -237,30 +237,6 @@ impl Respite {
         let editor = d.editor.clone();
         editor.update(cx, |s, cx| s.set_cursor_position(Position::new(line as u32 - 1, 0), window, cx));
         crate::center_line(editor, line - 1, true, window, cx);
-    }
-
-    /// `folder › file › request` above the editor: folders inside the central folder; a file
-    /// from elsewhere shows its parent folder's name.
-    pub(crate) fn breadcrumbs(&self, cx: &App) -> Option<impl IntoElement> {
-        let d = self.doc()?;
-        let mut parts: Vec<String> = match d.path.strip_prefix(crate::workspace::collections_dir()) {
-            Ok(rel) => rel.iter().map(|c| c.to_string_lossy().into_owned()).collect(),
-            Err(_) => d.path.iter().rev().take(2).collect::<Vec<_>>().into_iter().rev().map(|c| c.to_string_lossy().into_owned()).collect(),
-        };
-        if let Some(r) = d.active.and_then(|l| d.file.requests.iter().find(|r| r.request_line == l)) {
-            parts.push(r.label());
-        }
-        let muted = cx.theme().muted_foreground;
-        Some(
-            h_flex()
-                .px_3()
-                .py_1()
-                .gap_1()
-                .text_sm()
-                .text_color(muted)
-                .overflow_hidden()
-                .children(parts.into_iter().enumerate().map(|(i, p)| h_flex().gap_1().when(i > 0, |el| el.child("›")).child(p))),
-        )
     }
 }
 

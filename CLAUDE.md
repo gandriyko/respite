@@ -35,3 +35,8 @@ compiles but draws nothing, with no error.
   (it embeds the whole catalog).
 - Size icons from the interface font (`cx.theme().font_size`), not fixed pixels: the UI font
   size is configurable, and fixed 12–14 px icons look tiny next to a large font.
+
+## Borders
+
+- No line on a line: before adding a border or divider, check what already draws one there (card, panel,
+  component's own `bordered`). A panel inside a card has no frame of its own.

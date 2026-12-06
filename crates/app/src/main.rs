@@ -1103,11 +1103,14 @@ impl Respite {
     /// unsaved dot always.
     fn tabs(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.theme();
-        let (muted, fg, hover_bg, raised, border) = (t.muted_foreground, t.foreground, t.list_hover, t.secondary, t.border);
+        let (muted, fg, hover_bg, raised, border, row_bg) = (t.muted_foreground, t.foreground, t.list_hover, t.secondary, t.border, t.sidebar);
         // Sized from the interface font, so the tabs keep up with the label.
         let fs = t.font_size;
         let tabs = self.docs.iter().enumerate().map(|(i, d)| {
             let current = self.current == Some(i);
+            // A clean background tab keeps no room for its close button: the button shows over
+            // the tab's right end on hover.
+            let floating = !current && !d.dirty;
             let group: SharedString = format!("doc-tab-{i}").into();
             // An icon, not a `×` glyph: the glyph sits small and low next to the label.
             let close = div()
@@ -1123,18 +1126,33 @@ impl Respite {
                     true => el.child(div().size(fs * 0.5).rounded_full().bg(muted)),
                     false => el.child(Icon::new(IconName::Close).size(fs)),
                 })
-                .when(!current && !d.dirty, |el| el.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.close(i, window, cx);
                 }));
+            // Over the label's end: backed by the row and the hovered tab colour, so the text under it is hidden.
+            let close = match floating {
+                false => close.into_any_element(),
+                true => div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_1()
+                    .flex()
+                    .items_center()
+                    .opacity(0.)
+                    .group_hover(group.clone(), |s| s.opacity(1.))
+                    .child(div().rounded_sm().bg(row_bg).child(div().rounded_sm().bg(hover_bg).child(close)))
+                    .into_any_element(),
+            };
             div()
                 .id(("doc-tab", i))
                 .group(group)
+                .relative()
                 .flex_none()
                 .h(fs * 2.3)
                 .pl_3()
-                .pr_1()
+                .map(|el| if floating { el.pr_3() } else { el.pr_1() })
                 .flex()
                 .items_center()
                 .gap_1()
@@ -1154,23 +1172,45 @@ impl Respite {
             .flex()
             .items_center()
             .gap_2()
-            .px_1()
+            .pr_1()
             .pb_1()
             .child(div().id("docs").flex_1().min_w_0().flex().gap_1().overflow_x_scroll().children(tabs))
-            .child(self.env_picker(cx))
             .into_any_element()
     }
 
-    fn center(&mut self, focused: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// The file's toolbar, over its editor and response: Run on the left, the environment
+    /// picker on the right. The tab above names the file, so the bar doesn't.
+    fn toolbar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let d = self.doc()?;
+        let run = d.http.then(|| self.run_button(cx));
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .children(run)
+                .child(div().flex_1())
+                .child(self.env_picker(cx))
+                .into_any_element(),
+        )
+    }
+
+    /// The left (or top) side of the file's card: its editor, the History page, or a hint.
+    fn editor_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
         if self.show_history {
-            return card(false, cx).child(self.history_page(cx)).into_any_element();
+            return self.history_page(cx).into_any_element();
         }
         let body = match self.doc() {
             Some(d) => div()
                 .flex_1()
                 .min_h_0()
                 .relative()
-                .child(Editor::new(&d.editor).size_full())
+                .child(Editor::new(&d.editor).size_full().bordered(false))
                 .child(d.block_tint())
                 .when(d.http && self.settings.settings.editor.send_button, |el| el.child(d.send_buttons(cx.entity().downgrade()))),
             None => div()
@@ -1181,10 +1221,18 @@ impl Respite {
                 .text_color(cx.theme().muted_foreground)
                 .child("Open a file from the sidebar"),
         };
+        body.into_any_element()
+    }
+
+    /// The tabs on top; under them one card for the current file: toolbar, then the editor and
+    /// the response panel.
+    fn workspace(&mut self, focused: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tabs = (!self.docs.is_empty()).then(|| self.tabs(cx));
-        let crumbs = self.breadcrumbs(cx);
-        let card = card(focused, cx).children(crumbs).child(body);
-        div().size_full().flex().flex_col().children(tabs).child(card).into_any_element()
+        let body = self.editor_body(cx);
+        let split = self.editor_and_response(body, window, cx);
+        let toolbar = (!self.show_history).then(|| self.toolbar(cx)).flatten();
+        let card = card(focused, cx).children(toolbar).child(div().flex_1().min_h_0().child(split));
+        div().size_full().p_1().flex().flex_col().children(tabs).child(card).into_any_element()
     }
 
 }
@@ -1267,11 +1315,12 @@ impl Respite {
         // orientation gives a switch fresh sizes.
         let vp = window.viewport_size();
         let total = if vertical { vp.height - px(40.) } else { vp.width - if self.sidebar { px(260.) } else { px(0.) } };
-        let group = invisible_dividers(if vertical { v_resizable("split-v") } else { h_resizable("split-h") });
+        // Both sides share the file's card: a painted hairline divides them.
+        let group = if vertical { v_resizable("split-v") } else { h_resizable("split-h") };
         let (view, open) = (cx.entity().downgrade(), self.response_open);
-        let resp_focused = [&self.resp_body, &self.resp_meta].iter().any(|e| e.focus_handle(cx).contains_focused(window, cx));
-        // Half the gap on each side of a divider; the outer edge gets the root's padding.
-        let response = div().size_full().p_1().child(card(resp_focused, cx).child(self.response_panel(cx)));
+        // Room on both sides of the divider, so neither side's content runs up to the line.
+        let gap = px(8.);
+        let response = div().size_full().flex().flex_col().overflow_hidden().map(|d| if vertical { d.pt(gap) } else { d.pl(gap) }).child(self.response_panel(cx));
         group
             .on_resize(move |state, window, cx| {
                 let sizes = state.read(cx).sizes().clone();
@@ -1281,7 +1330,7 @@ impl Respite {
                 let r = ((sizes[0] / (sizes[0] + sizes[1])) * 100.).round() / 100.;
                 view.update(cx, |this, cx| this.set("split_ratio", serde_json::json!(r), window, cx)).ok();
             })
-            .child(resizable_panel().size(total * ratio).child(div().size_full().p_1().child(center)))
+            .child(resizable_panel().size(total * ratio).child(div().size_full().flex().flex_col().overflow_hidden().when(open, |d| if vertical { d.pb(gap) } else { d.pr(gap) }).child(center)))
             .child(resizable_panel().size(total * (1. - ratio)).visible(self.response_open).child(response))
             .into_any_element()
     }
@@ -1295,7 +1344,7 @@ impl Render for Respite {
         }
         let sidebar = div().size_full().p_1().child(card(false, cx).child(self.sidebar(cx)));
         let editor_focused = self.doc().is_some_and(|d| d.editor.focus_handle(cx).contains_focused(window, cx));
-        let center = self.center(editor_focused, cx);
+        let workspace = self.workspace(editor_focused, window, cx);
         div()
             .key_context("Respite")
             .track_focus(&self.focus)
@@ -1411,7 +1460,7 @@ impl Render for Respite {
             .child(
                 invisible_dividers(h_resizable("main"))
                     .child(resizable_panel().size(px(260.)).size_range(px(160.)..px(520.)).visible(self.sidebar).child(sidebar))
-                    .child(resizable_panel().child(self.editor_and_response(center, window, cx))),
+                    .child(resizable_panel().child(workspace)),
             )
     }
 }
