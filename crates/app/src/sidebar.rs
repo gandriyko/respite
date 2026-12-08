@@ -17,6 +17,7 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
+    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
     notification::Notification,
 };
 use http_exec::Store;
@@ -81,8 +82,8 @@ impl Tree {
     }
 }
 
-/// `+`, new folder, `×` … on a row or a section header: shown on hover, or always; `tip` on hover.
-fn row_action(id: impl Into<ElementId>, child: impl IntoElement, tip: &'static str, always: bool, cx: &App) -> Stateful<Div> {
+/// `+`, new folder … on a section header; `tip` on hover. Rows have a right-click menu instead.
+fn row_action(id: impl Into<ElementId>, child: impl IntoElement, tip: &'static str, cx: &App) -> Stateful<Div> {
     div()
         .id(id)
         .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
@@ -90,9 +91,39 @@ fn row_action(id: impl Into<ElementId>, child: impl IntoElement, tip: &'static s
         .p_0p5()
         .rounded_sm()
         .text_color(cx.theme().muted_foreground)
-        .when(!always, |d| d.invisible().group_hover("row", |s| s.visible()))
         .hover(|s| s.bg(cx.theme().list_active))
         .child(child)
+}
+
+/// What a row's right-click menu is for.
+#[derive(Clone, Copy)]
+enum Menu {
+    /// A folder of the central folder: makes files and folders in it, goes to the Trash.
+    Dir,
+    /// A file of the central folder: goes to the Trash.
+    File,
+    /// A file added from elsewhere: leaves the list, the file stays.
+    Added,
+}
+
+/// The right-click menu of a folder or file row at `path`.
+fn row_menu(view: WeakEntity<Respite>, path: PathBuf, kind: Menu) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    move |menu, _, _| {
+        let act = |label: &'static str, f: fn(&mut Respite, PathBuf, &mut Window, &mut Context<Respite>)| {
+            let (view, path) = (view.clone(), path.clone());
+            PopupMenuItem::new(label).on_click(move |_, window, cx| _ = view.update(cx, |this, cx| f(this, path.clone(), window, cx)))
+        };
+        match kind {
+            Menu::Dir => menu
+                .item(act("New File…", |this, p, window, cx| this.new_file(&p, window, cx)))
+                .item(act("New Folder…", |this, p, window, cx| this.new_folder(&p, window, cx)))
+                .item(act("Import Files…", Respite::import_into))
+                .separator()
+                .item(act("Move to Trash", Respite::trash)),
+            Menu::File => menu.item(act("Move to Trash", Respite::trash)),
+            Menu::Added => menu.item(act("Remove from the List", |this, p, window, cx| this.remove_file(&p, window, cx))),
+        }
+    }
 }
 
 impl Respite {
@@ -412,42 +443,31 @@ impl Respite {
         }
     }
 
-    /// New file / new folder buttons for `dir` (a folder row or the Collections header).
-    fn folder_actions(&self, ix: usize, dir: &Path, always: bool, cx: &mut Context<Self>) -> [Stateful<Div>; 3] {
+    /// Import, new file and new folder buttons on the Collections header.
+    fn collection_actions(&self, cx: &mut Context<Self>) -> [Stateful<Div>; 3] {
+        let dir = workspace::collections_dir();
         let size = cx.theme().font_size * 0.95;
         let (d1, d2, d3) = (dir.to_path_buf(), dir.to_path_buf(), dir.to_path_buf());
         [
-            row_action(("import", ix), Icon::default().data(include_bytes!("../assets/file-down.svg")).size(size), "Import Files…", always, cx).on_click(
+            row_action("import", Icon::default().data(include_bytes!("../assets/file-down.svg")).size(size), "Import Files…", cx).on_click(
                 cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.import_into(d3.clone(), window, cx);
                 }),
             ),
-            row_action(("new-file", ix), Icon::default().data(include_bytes!("../assets/file-plus.svg")).size(size), "New File", always, cx).on_click(
+            row_action("new-file", Icon::default().data(include_bytes!("../assets/file-plus.svg")).size(size), "New File", cx).on_click(
                 cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.new_file(&d1, window, cx);
                 }),
             ),
-            row_action(("new-folder", ix), Icon::default().data(include_bytes!("../assets/folder-plus.svg")).size(size), "New Folder", always, cx).on_click(
+            row_action("new-folder", Icon::default().data(include_bytes!("../assets/folder-plus.svg")).size(size), "New Folder", cx).on_click(
                 cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.new_folder(&d2, window, cx);
                 }),
             ),
         ]
-    }
-
-    /// Trash button on a file or folder of the central folder.
-    fn trash_action(&self, ix: usize, path: &Path, cx: &mut Context<Self>) -> Stateful<Div> {
-        let size = cx.theme().font_size * 0.95;
-        let p = path.to_path_buf();
-        row_action(("trash", ix), Icon::default().data(include_bytes!("../assets/trash.svg")).size(size), "Move to Trash", false, cx).on_click(cx.listener(
-            move |this, _, window, cx| {
-                cx.stop_propagation();
-                this.trash(p.clone(), window, cx);
-            },
-        ))
     }
 
     /// A file goes to the Trash at once; a folder asks first.
@@ -530,9 +550,9 @@ impl Respite {
                     .text_color(muted)
                     .child(div().flex_1().child(title));
                 match section {
-                    Section::Collections => head.children(self.folder_actions(ix, &workspace::collections_dir(), true, cx)),
+                    Section::Collections => head.children(self.collection_actions(cx)),
                     Section::Files => head.child(
-                        row_action("add-files", Icon::new(IconName::Plus).size_3p5(), "Add .http / .rest Files…", true, cx)
+                        row_action("add-files", Icon::new(IconName::Plus).size_3p5(), "Add .http / .rest Files…", cx)
                             .on_click(cx.listener(|this, _, window, cx| this.add_files(window, cx))),
                     ),
                 }
@@ -544,12 +564,11 @@ impl Respite {
                 base.child(chevron(open, muted))
                     .child(icon(if open { IconName::FolderOpen } else { IconName::Folder }, muted))
                     .child(div().flex_1().truncate().child(name.clone()))
-                    .children(self.folder_actions(ix, path, false, cx))
-                    .child(self.trash_action(ix, path, cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.toggle_dir(&p);
                         cx.notify();
                     }))
+                    .context_menu(row_menu(cx.entity().downgrade(), path.clone(), Menu::Dir))
                     .into_any_element()
             }
             Row::File { path, name, requests, added, .. } => {
@@ -557,7 +576,7 @@ impl Respite {
                 let current = doc.is_some() && doc == self.current;
                 let dirty = doc.is_some_and(|i| self.docs[i].dirty);
                 let open = self.expanded.contains(path);
-                let (p, q, r) = (path.clone(), path.clone(), path.clone());
+                let (p, q) = (path.clone(), path.clone());
                 let toggle = div()
                     .id(("file-chevron", ix))
                     .flex_none()
@@ -568,19 +587,10 @@ impl Respite {
                         cx.notify();
                     }));
                 let meta = if dirty { "●".to_string() } else { requests.to_string() };
-                let remove = if *added {
-                    row_action(("remove-file", ix), Icon::new(IconName::Close).size_3(), "Remove from the List (the file stays)", false, cx).on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.remove_file(&r, window, cx);
-                    }))
-                } else {
-                    self.trash_action(ix, path, cx)
-                };
                 base.when(current, |r| r.bg(active))
                     .child(toggle)
                     .child(icon(IconName::FileText, if current { cx.theme().foreground } else { muted }))
                     .child(div().flex_1().truncate().child(name.clone()))
-                    .child(remove)
                     .child(div().flex_none().text_xs().text_color(muted).child(meta))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let is_current = this.doc().is_some_and(|d| *d.path == p);
@@ -591,6 +601,7 @@ impl Respite {
                         }
                         cx.notify();
                     }))
+                    .context_menu(row_menu(cx.entity().downgrade(), path.clone(), if *added { Menu::Added } else { Menu::File }))
                     .into_any_element()
             }
             Row::Request { path, line, method, label, .. } => {

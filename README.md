@@ -87,8 +87,8 @@ You need a recent stable Rust toolchain (edition 2024); see [Development setup](
 
 The sidebar has two parts:
 
-- **Collections**: the central folder, `~/.config/respite/collections`. Create files and folders there from the sidebar (hover a folder for its buttons); the trash button moves a file or folder to the Trash (a folder asks first). A folder's import button (or File > Import…) takes several picks at once: `.http` / `.rest` files are copied in, and Postman, Insomnia, OpenAPI, Bruno and HAR exports each become a folder, keeping their subfolders.
-- **Files**: `.http` / `.rest` files that live elsewhere, for example in a repository. **+** adds them (several at once), or drag them from Finder onto the window; **×** drops one from the list without touching the file.
+- **Collections**: the central folder, `~/.config/respite/collections`. Create files and folders there with the buttons on the COLLECTIONS header, or in a folder from its right-click menu; Move to Trash in the right-click menu of a file or folder sends it to the Trash (a folder asks first). Import Files… (the header button, a folder's menu, or File > Import…) takes several picks at once: `.http` / `.rest` files are copied in, and Postman, Insomnia, OpenAPI, Bruno and HAR exports each become a folder, keeping their subfolders.
+- **Files**: `.http` / `.rest` files that live elsewhere, for example in a repository. **+** adds them (several at once), or drag them from Finder onto the window; Remove from the List in a file's right-click menu drops it without touching the file.
 
 Run `respite file.http` (or `respite open file.http`) to open a file; it joins the Files list. A first argument that is neither a command nor a path (no `.`, `/`, `\`, `:` or `~`, and nothing by that name on disk) goes to the CLI, so a typo like `respite histroy` prints the near command instead of opening the app. Each file picks its environment with `# @env dev` on its first line, and the environment menu above the editor writes that line for you.
 
@@ -286,8 +286,8 @@ Two folders, kept apart on purpose: one for what you write, one for what the app
     oauth.<env>.json        OAuth tokens per environment
 ```
 
-- **Collections** are plain files and folders, so Finder, an editor or git work on them too. The trash button moves them to the Trash.
-- **Files** stay where they are, for example in a repository; Respite keeps only their paths. **×** drops one from the list, the file is untouched.
+- **Collections** are plain files and folders, so Finder, an editor or git work on them too. Move to Trash in a row's right-click menu sends them to the Trash.
+- **Files** stay where they are, for example in a repository; Respite keeps only their paths. Remove from the List (right-click) drops one, the file is untouched.
 - **History** names a file relative to `collections/` when it lives there, by full path otherwise, so moving the whole `collections/` folder keeps it. Each entry has a `source` (`gui` / `cli` / `mcp`; entries without one are `gui`); `file` is empty for a request that came from no file.
 
 ## Project layout
