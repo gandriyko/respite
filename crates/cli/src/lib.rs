@@ -442,6 +442,20 @@ pub fn exec_options(s: &Settings) -> http_exec::Options {
     }
 }
 
+/// An agent runs this process: `respite mcp` started it, or a Claude Code shell (`CLAUDECODE`).
+/// It gets the MCP rules on the CLI too ([`run`]): no prompts or confirmations, only safe methods
+/// in a production environment, a whole file with changing requests only with `--all`.
+// ponytail: one agent's variable; `env -u CLAUDECODE` is a deliberate way around it. Other agents'
+// shells (Codex) are not detected: connect them through MCP.
+pub(crate) fn agent() -> bool {
+    on_mcp() || std::env::var_os("CLAUDECODE").is_some()
+}
+
+/// `respite mcp` started this process.
+fn on_mcp() -> bool {
+    std::env::var(mcp::SOURCE_ENV).as_deref() == Ok("mcp")
+}
+
 /// Request timeout of MCP runs when neither `# @timeout` nor `request.timeout_ms` sets one.
 pub(crate) const MCP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -453,7 +467,7 @@ pub(crate) fn executor(env: Option<&str>) -> http_exec::Executor {
 /// [`executor`] with `run --timeout` (zero = no limit) over `request.timeout_ms`.
 pub(crate) fn executor_with(env: Option<&str>, timeout: Option<std::time::Duration>) -> http_exec::Executor {
     let s = settings();
-    let source = if std::env::var(mcp::SOURCE_ENV).as_deref() == Ok("mcp") { "mcp" } else { "cli" };
+    let source = if on_mcp() { "mcp" } else { "cli" };
     let exec = http_exec::Executor::new(open_store(&s), env, source);
     let mut options = exec_options(&s);
     match timeout {

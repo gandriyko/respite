@@ -11,6 +11,11 @@ From an agent, use the CLI only; never launch the GUI.
 ## Rules for agents
 
 - Pass `--non-interactive` to `run`: otherwise a `@prompt` or `@note` waits for input.
+- In a Claude Code shell (`CLAUDECODE` set) `run` applies the MCP rules, refused with exit 4
+  before anything is sent: nothing asks or confirms (`@note` is refused even in a terminal); in a
+  production environment (the `env.prod_pattern` setting, `prod*` by default) only GET / HEAD /
+  OPTIONS go out (`protected_refused`: the user runs the rest); a whole file with any other method
+  runs only with `--all`, which you pass only after asking the user. `--dry-run` is never refused.
 - Pass `--output json` (or `jsonl`) when you read the result; without a TTY JSON is the default.
 - Before sending anything with side effects, check it with `--dry-run` or `show --resolved`.
 - Never write secrets into `.http` files; use environment files (below, in
@@ -56,6 +61,8 @@ Variables (`run`, `show`, `export-curl`, `auth token`):
 - `--fail-fast` — stop at the first failure.
 - `--fail-on-status` — exit 1 on a 4xx/5xx response.
 - `--non-interactive` — never ask; a missing `@prompt` value or a `@note` becomes an error.
+- `--all` — for an agent: with no requests named, confirm that every request in the file may be
+  sent, those that change data included. Ask the user first.
 - `--include headers,body,timing` — parts to print (human: body; JSON: all).
 - `--max-body 64KB` — cap the printed body.
 - `--jsonpath '$.items[*].id'` — print only the matches from a JSON body.
@@ -77,7 +84,7 @@ Exit codes:
 | `1` | An `@assert` failed, or a 4xx/5xx with `--fail-on-status` |
 | `2` | Network error or timeout |
 | `3` | Parse error, undefined variable or bad input, an OAuth 2.0 config or token request failing (`auth_failed`); also `check` finding errors |
-| `4` | Refused: a `@note` needs confirmation |
+| `4` | Refused: a `@note` needs confirmation; for an agent also a whole file without `--all`, or a method other than GET / HEAD / OPTIONS in a production environment (`protected_refused`) |
 | `130` | `run` stopped by SIGINT / SIGTERM (Ctrl+C): the request in flight is aborted, the rest don't run, the error code is `cancelled` |
 
 `run --output json` gives one object per request (an array when there are several):
@@ -104,6 +111,9 @@ return `[]` plus a hint (workspace path, what to do next).
 - `run` with a `file` and no `requests` is refused with exit code 4 ("needs confirmation") when
   the file has any request that isn't GET / HEAD / OPTIONS: name the requests, or ask the user and
   pass `all: true`. `dry_run` is never refused.
+- In a production environment (`env.prod_pattern`, `prod*` by default) `run` sends only GET /
+  HEAD / OPTIONS; any other method is refused with exit code 4 (`protected_refused`), `all: true`
+  included: ask the user to run it.
 - `add_request` (`file`, `name`, `method`, `url`, optional `title`, `headers`, `body`, `asserts`)
   appends a block to a `.http` file in the workspace, creating the file (its folder must exist).
   `asserts` are written as `# @assert` lines above the request line. It is checked as `check`

@@ -109,7 +109,8 @@ fn handle(msg: &Value, root: &Path, on_spawn: &dyn Fn(u32)) -> Option<Value> {
                 check side-effecting requests with `run` and dry_run first; run `check` after editing a .http file. \
                 `run` also sends a one-off request with no file (`curl`, or `method` + `url`); `add_request` saves a request \
                 to a .http file. Running a whole file that has POST/PUT/PATCH/DELETE requests is refused: name the requests, \
-                or ask the user and pass `all: true`. Requests marked `# @note` are refused: ask the user to run them.", root.display()),
+                or ask the user and pass `all: true`. Requests marked `# @note`, and anything but GET/HEAD/OPTIONS in a production \
+                environment, are refused: ask the user to run them.", root.display()),
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({"tools": tools()})),
@@ -276,6 +277,7 @@ fn argv(name: &str, a: &Value, root: &Path) -> Result<(Vec<String>, Option<Strin
                     }
                     v.extend(["run".into(), file]);
                     v.extend(named);
+                    flag(&mut v, "all", "--all");
                 }
             }
             v.push("--non-interactive".into());
@@ -335,19 +337,11 @@ fn argv(name: &str, a: &Value, root: &Path) -> Result<(Vec<String>, Option<Strin
     Ok((v, input))
 }
 
-/// Methods that don't change anything on the server.
-const SAFE: [&str; 3] = ["GET", "HEAD", "OPTIONS"];
-
 /// Running a whole file sends every request in it: refuse (exit 4 semantics) when any of them
 /// isn't GET / HEAD / OPTIONS, so the agent names the ones it means or asks the user.
 fn confirm_whole_file(real: &str, shown: &str) -> Result<(), String> {
     let Ok(src) = std::fs::read_to_string(real) else { return Ok(()) }; // the CLI reports it
-    let risky: Vec<String> = http_syntax::parse(&src)
-        .requests
-        .iter()
-        .filter(|r| !SAFE.contains(&r.method.to_ascii_uppercase().as_str()))
-        .map(|r| format!("{} {}", r.method, r.name.clone().unwrap_or_else(|| format!(":{}", r.request_line))))
-        .collect();
+    let risky: Vec<String> = crate::run::risky(&http_syntax::parse(&src).requests).into_iter().map(|(_, r)| r).collect();
     if risky.is_empty() {
         return Ok(());
     }
@@ -636,7 +630,7 @@ mod tests {
         assert!(run(json!({"file": "safe.http"})).is_ok());
         let e = run(json!({"file": "mixed.http"})).unwrap_err();
         assert!(e.contains("POST mk") && e.contains("all: true") && e.contains("exit code 4"), "{e}");
-        assert!(run(json!({"file": "mixed.http", "all": true})).is_ok());
+        assert!(run(json!({"file": "mixed.http", "all": true})).unwrap().0.contains(&"--all".to_string()), "the CLI checks again");
         assert!(run(json!({"file": "mixed.http", "dry_run": true})).is_ok());
         assert!(run(json!({"file": "mixed.http", "requests": ["mk"]})).is_ok());
 

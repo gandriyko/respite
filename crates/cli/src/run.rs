@@ -43,6 +43,10 @@ pub(crate) struct RunArgs {
     /// Never ask: missing @prompt values and @note confirmations become errors
     #[arg(long)]
     non_interactive: bool,
+    /// For an agent (`respite mcp`, a Claude Code shell): with no requests named, confirm that every
+    /// request in the file may be sent, those that change data included. Pass it only after asking the user
+    #[arg(long)]
+    all: bool,
     /// Exit 1 when a response is 4xx/5xx
     #[arg(long)]
     fail_on_status: bool,
@@ -101,7 +105,14 @@ pub(crate) fn run_loaded(args: RunArgs, loaded: Loaded) -> Result<u8, CliError> 
     let (env, mut overrides, env_name) = environment(&loaded, &args.env)?;
     // Prompted values; the executor's secrets are added per request.
     let mut secrets: Vec<String> = vec![];
-    let interactive = !args.non_interactive && !stdin && std::io::stdin().is_terminal();
+    // Nobody answers a prompt for an agent, not even in a terminal faked with script(1).
+    let agent = crate::agent();
+    let interactive = !agent && !args.non_interactive && !stdin && std::io::stdin().is_terminal();
+    if agent && !args.dry_run {
+        let whole_file = args.requests.is_empty() && !stdin && !args.all;
+        let prod = env_name.as_deref().filter(|n| crate::settings().env.is_prod(n));
+        authorize_agent(&loaded, &indices, whole_file, prod)?;
+    }
     let exec = crate::executor_with(env_name.as_deref(), args.timeout);
     let mut stop = Stop::new(!args.dry_run);
 
@@ -244,6 +255,41 @@ async fn received(s: &mut Signals) {
 fn read_line() -> std::io::Result<String> {
     let mut s = String::new();
     std::io::stdin().read_line(&mut s).map(|_| s.trim_end_matches(['\r', '\n']).to_string())
+}
+
+/// Methods that don't change anything on the server.
+const SAFE: [&str; 3] = ["GET", "HEAD", "OPTIONS"];
+
+/// The requests that may change data (not GET / HEAD / OPTIONS), shown as `METHOD name` or
+/// `METHOD :LINE`.
+pub(crate) fn risky<'a>(reqs: impl IntoIterator<Item = &'a Request>) -> Vec<(usize, String)> {
+    reqs.into_iter()
+        .filter(|r| !SAFE.contains(&r.method.to_ascii_uppercase().as_str()))
+        .map(|r| (r.request_line, format!("{} {}", r.method, r.name.clone().unwrap_or_else(|| format!(":{}", r.request_line)))))
+        .collect()
+}
+
+/// What an agent may not send, refused before anything runs (exit 4); the user runs it.
+/// In a production environment (`env.prod_pattern`) only GET / HEAD / OPTIONS go out, so a
+/// response can't talk the agent into a change there. A whole file (`whole_file`: no requests
+/// named, no `--all`) runs only when nothing in it changes data.
+fn authorize_agent(loaded: &Loaded, indices: &[usize], whole_file: bool, prod: Option<&str>) -> Result<(), CliError> {
+    let found = risky(indices.iter().map(|&i| &loaded.file.requests[i]));
+    let Some(&(line, _)) = found.first() else { return Ok(()) };
+    let list = found.iter().map(|(_, r)| r.as_str()).collect::<Vec<_>>().join(", ");
+    let err = |code, msg: String| CliError::new(code, msg, 4).at(&loaded.path, Some(line));
+    if let Some(env) = prod {
+        return Err(err(
+            "protected_refused",
+            format!("environment '{env}' is production (env.prod_pattern): an agent sends only GET / HEAD / OPTIONS there, not {list}"),
+        )
+        .hint("ask the user to run it"));
+    }
+    if whole_file {
+        return Err(err("confirmation_required", format!("the file has requests that may change data ({list})"))
+            .hint("name the requests to run, or ask the user and pass --all"));
+    }
+    Ok(())
 }
 
 /// `@prompt` values (hidden input for secret-looking names) and `@note` confirmation.
@@ -515,4 +561,24 @@ fn size(n: usize) -> String {
 fn truncate(s: &str, max: usize) -> &str {
     let end = (0..=max.min(s.len())).rev().find(|&i| s.is_char_boundary(i)).unwrap_or(0);
     &s[..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An agent: in a production environment only safe methods; a whole file with changing
+    /// requests only with `--all` (whole_file false); safe requests always.
+    #[test]
+    fn agent_rules() {
+        let loaded = from_stdin("# @name a\nGET /a\n\n###\n# @name mk\nPOST /b\n\n###\nHEAD /c\n".into());
+        let code = |indices: &[usize], whole: bool, prod: Option<&str>| authorize_agent(&loaded, indices, whole, prod).err().map(|e| (e.code, e.exit));
+        assert_eq!(code(&[0, 2], true, Some("prod")), None);
+        assert_eq!(code(&[0, 1, 2], false, None), None);
+        assert_eq!(code(&[0, 1, 2], true, None), Some(("confirmation_required", 4)));
+        assert_eq!(code(&[1], false, Some("prod")), Some(("protected_refused", 4)));
+        let e = authorize_agent(&loaded, &[0, 1], true, Some("prod")).unwrap_err();
+        assert!(e.message.contains("POST mk") && e.message.contains("'prod'"), "{}", e.message);
+        assert_eq!(e.line, Some(6));
+    }
 }
