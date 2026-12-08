@@ -189,7 +189,15 @@ pub fn main_with(args: Vec<String>) -> Option<ExitCode> {
     if !is_cli(args.get(1..).unwrap_or_default()) {
         return None;
     }
-    let cli = Cli::parse_from(args);
+    let cli = match Cli::try_parse_from(args) {
+        Ok(c) => c,
+        Err(e) => {
+            // Help and version go to stdout with 0; usage errors are bad input (3), not clap's 2,
+            // which is a network error here.
+            let _ = e.print();
+            return Some(ExitCode::from(if e.use_stderr() { 3 } else { 0 }));
+        }
+    };
     let human = match &cli.cmd {
         Cmd::List { output, .. } | Cmd::Check { output, .. } | Cmd::History { output, .. } | Cmd::Import { output, .. } => {
             Format::resolve(*output)
@@ -644,6 +652,17 @@ fn history(last: usize, format: Format) -> Result<u8, CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bad_input_exits_3_and_help_exits_0() {
+        let main = |a: &[&str]| main_with(a.iter().map(|s| s.to_string()).collect());
+        assert_eq!(main(&["respite", "list", "--bogus"]), Some(ExitCode::from(3)));
+        assert_eq!(main(&["respite", "histroy"]), Some(ExitCode::from(3)));
+        assert_eq!(main(&["respite", "run"]), Some(ExitCode::from(3)));
+        assert_eq!(main(&["respite", "--help"]), Some(ExitCode::from(0)));
+        assert_eq!(main(&["respite", "list", "--help"]), Some(ExitCode::from(0)));
+        assert_eq!(main(&["respite", "--version"]), Some(ExitCode::from(0)));
+    }
 
     #[test]
     fn arg_routing() {
