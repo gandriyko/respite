@@ -163,13 +163,30 @@ pub fn main_if_cli() -> Option<ExitCode> {
     main_with(std::env::args().collect())
 }
 
+const COMMANDS: &[&str] = &[
+    "list", "show", "run", "import", "import-curl", "export-curl", "check", "env", "auth", "history", "mcp", "help", "--help", "-h", "--version", "-V",
+];
+
+/// Whether these arguments (without the program name) are a CLI call; otherwise they mean
+/// "open the GUI": nothing, `open`, a path. A first word that is neither a command nor a path
+/// (`histroy`, `lis --help`, `--halp`) is a CLI call too, so clap names the mistake and the near
+/// command instead of the GUI trying to add it as a file.
+pub fn is_cli(args: &[String]) -> bool {
+    let Some(a) = args.first() else { return false };
+    if COMMANDS.contains(&a.as_str()) {
+        return true;
+    }
+    // `-psn_…`: a process serial number some macOS launches still pass to app bundles.
+    if a.starts_with('-') {
+        return !a.starts_with("-psn_");
+    }
+    let path_like = a.contains(['.', '/', '\\', ':', '~']) || std::path::Path::new(a).exists();
+    a != "open" && !path_like
+}
+
 /// [`main_if_cli`] with explicit arguments (`args[0]` is the program), for in-process tests.
 pub fn main_with(args: Vec<String>) -> Option<ExitCode> {
-    const COMMANDS: &[&str] = &[
-        "list", "show", "run", "import", "import-curl", "export-curl", "check", "env", "auth", "history", "mcp", "help", "--help", "-h", "--version",
-        "-V",
-    ];
-    if !COMMANDS.contains(&args.get(1)?.as_str()) {
+    if !is_cli(args.get(1..).unwrap_or_default()) {
         return None;
     }
     let cli = Cli::parse_from(args);
@@ -627,6 +644,33 @@ fn history(last: usize, format: Format) -> Result<u8, CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arg_routing() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for cli in [&["list"][..], &["run", "a.http"], &["history"], &["--help"], &["-h"], &["--version"], &["-V"]] {
+            assert!(is_cli(&args(cli)), "{cli:?}");
+        }
+        // GUI: no arguments, `open`, a path, a macOS process serial number.
+        for gui in [
+            &[][..],
+            &["open"],
+            &["open", "api.http"],
+            &["api.http"],
+            &["/tmp/api.http"],
+            &["./api"],
+            &["~/api.http"],
+            &["C:\\api.http"],
+            &["."],
+            &["-psn_0_123"],
+        ] {
+            assert!(!is_cli(&args(gui)), "{gui:?}");
+        }
+        // A mistyped command or option is the CLI's to explain, not a file to add.
+        for typo in [&["lis", "--help"][..], &["histroy"], &["--halp"], &["-x"]] {
+            assert!(is_cli(&args(typo)), "{typo:?}");
+        }
+    }
 
     /// The agent skill documents every command, long flag and directive; extend it when this fails.
     #[test]
