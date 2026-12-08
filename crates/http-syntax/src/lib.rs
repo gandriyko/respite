@@ -3,6 +3,10 @@
 //!
 //! All line numbers are 1-based. Parsing never fails: problems go to `diagnostics`.
 
+mod format;
+
+pub use format::{format_bodies, format_json};
+
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 

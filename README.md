@@ -30,7 +30,7 @@ Write a request, press <kbd>⌘</kbd> <kbd>Enter</kbd>, read the response. No fo
 
 | | |
 |---|---|
-| **Editor** | `.http` syntax highlighting (JSON, XML, GraphQL and JS bodies), completion, diagnostics with quick fixes, rename, live templates, folding; a syntax reference with runnable examples (<kbd>F1</kbd>) |
+| **Editor** | `.http` syntax highlighting (JSON, XML, GraphQL and JS bodies), completion, diagnostics with quick fixes, rename, live templates, folding, JSON body formatting (<kbd>⇧</kbd> <kbd>⌥</kbd> <kbd>F</kbd>, `{{variables}}` kept); a syntax reference with runnable examples (<kbd>F1</kbd>) |
 | **Response** | Body, headers, cookies, the request as sent, timeline (redirects, time to first byte, download); multi-MB bodies, images, JSONPath filter, run history ‹ › with diff, pin |
 | **Variables** | File variables, environments in one central folder (`respite-dev.json`, secrets masked by name) picked per file with `# @env dev`, dynamic values (`{{$uuid}}`, `{{$timestamp}}`, …), values taken from earlier responses |
 | **Requests** | Multipart, form-urlencoded, GraphQL, bodies loaded from files, per-request directives (`@timeout`, `@name`, `@insecure`, …); connect timeout 15 s by default, requests from agents (`respite mcp`) stop at 60 s unless a timeout is set (`# @timeout`, `respite run --timeout`, the MCP `timeout` argument); TLS checks can also be turned off for all requests in Settings |
@@ -97,6 +97,7 @@ Run `respite file.http` (or `respite open file.http`) to open a file; it joins t
 | <kbd>⌘</kbd> <kbd>Enter</kbd> | Run the request under the cursor |
 | <kbd>⌘</kbd> <kbd>V</kbd> | Smart paste: a cURL command becomes a request block |
 | <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>C</kbd> | Copy request as cURL |
+| <kbd>⇧</kbd> <kbd>⌥</kbd> <kbd>F</kbd> | Format: re-indent the JSON body of the request under the cursor, or of every request the selection touches (also the wand button above the editor) |
 | <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>E</kbd> | Next environment |
 | <kbd>⌘</kbd> <kbd>Y</kbd> | History |
 | <kbd>⌘</kbd> <kbd>B</kbd> | Toggle sidebar |
@@ -234,9 +235,9 @@ respite run api.http --env staging --fail-fast
 
 For clients that talk MCP instead of running commands, `respite mcp` is a stdio MCP server with the same commands as tools (`list`, `run`, `check`, `show`, `env_show`, …). Each tool runs the CLI command with JSON output, so the results, masking and exit codes are the same, with a few differences for agents: `run` leaves out response headers unless `include` asks for them, `check` returns its diagnostics as a normal result, and `history` is compact unless `include` asks for more. `run` also sends a one-off request given as `curl` or `method` + `url` without any file (History records it with an empty `file`), refuses to run a whole file that has anything but GET / HEAD / OPTIONS requests unless it is told `all: true` (exit code 4), and `add_request` appends a checked request block to a `.http` file in the workspace. Nothing opens on screen. Cancelling a tool call (Esc in Claude Code) stops its request and the call gets no reply; on the CLI, SIGINT / SIGTERM (Ctrl+C) stop `respite run` the same way, with exit code 130.
 
-```sh
 The same rules hold for the CLI run from a Claude Code shell (`CLAUDECODE` set): nothing asks or confirms there, not even in a terminal faked with `script`, and a whole file with changing requests needs `respite run --all`. In a production environment (the `env.prod_pattern` setting, `prod*` by default, the one the app marks red) an agent sends only GET / HEAD / OPTIONS, through MCP or the CLI; anything else is refused with exit code 4 (`protected_refused`) for the user to run. Other agents' shells are not detected: connect them through MCP.
 
+```sh
 claude mcp add respite -- respite mcp
 ```
 

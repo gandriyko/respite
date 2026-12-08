@@ -46,7 +46,7 @@ actions!(
         RunRequest, SmartPaste, PasteCurl, CopyAsCurl, SaveFile, CloseTab, ToggleSidebar, NextTab, OpenSettings, AddFiles, Import, Quit,
         NextEnvironment, ToggleHistory, InsertFile, RunAll, RunSelected, RepeatLast, CancelRequests, GoToFile, GoToRequest,
         CommandPalette, PrevRequest, NextRequest, QuickFix, RenameSymbol, GoToWorkspaceRequest, FocusEditor, FocusResponse,
-        ExpandTemplate, CopyJsonPath, ToggleResponse, ToggleSplit, ShowHelp, ClearAuthTokens, About
+        ExpandTemplate, CopyJsonPath, ToggleResponse, ToggleSplit, ShowHelp, ClearAuthTokens, About, FormatRequest
     ]
 );
 
@@ -974,6 +974,26 @@ impl Respite {
         });
     }
 
+    /// The Format button and Shift+Alt+F: re-indents the JSON bodies of the requests the
+    /// selection touches (Cmd+A first for the whole file), else of the request under the cursor,
+    /// as one undoable edit.
+    fn format_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(d) = self.doc().filter(|d| d.http) else { return };
+        let edit = d.editor.read(cx);
+        let (text, rope, sel) = (edit.value(), edit.text().clone(), edit.selected_range());
+        let line = |offset: usize| rope.offset_to_position(offset).line as usize + 1;
+        let cursor = edit.cursor_position().line as usize + 1;
+        let lines = if sel.is_empty() { cursor..=cursor } else { line(sel.start)..=line(sel.end) };
+        let Some((range, new)) = http_syntax::format_bodies(&text, &d.file, lines) else {
+            window.push_notification("Nothing to format: only JSON bodies are formatted, and these are formatted already.", cx);
+            return;
+        };
+        d.editor.clone().update(cx, |s, cx| {
+            let range = lsp_types::Range::new(rope.offset_to_position(range.start), rope.offset_to_position(range.end));
+            s.apply_lsp_edits(&vec![lsp_types::TextEdit { range, new_text: new }], window, cx);
+        });
+    }
+
     /// "New Environment…": a `respite-<name>.json` in the env folder, named in the save dialog.
     fn new_environment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dir = workspace::env_dir();
@@ -1195,6 +1215,14 @@ impl Respite {
                 .border_color(cx.theme().border)
                 .children(run)
                 .child(div().flex_1())
+                .children(d.http.then(|| {
+                    Button::new("format")
+                        .icon(Icon::default().data(include_bytes!("../assets/wand-sparkles.svg")))
+                        .ghost()
+                        .small()
+                        .tooltip("Format the JSON body of the request or the selection (Shift+Alt+F)")
+                        .on_click(cx.listener(|this, _, window, cx| this.format_current(window, cx)))
+                }))
                 .child(self.env_picker(cx))
                 .into_any_element(),
         )
@@ -1425,6 +1453,7 @@ impl Render for Respite {
             .on_action(cx.listener(|this, _: &PasteCurl, window, cx| this.paste_curl(window, cx)))
             .on_action(cx.listener(|this, _: &InsertFile, window, cx| this.insert_file(window, cx)))
             .on_action(cx.listener(|this, _: &CopyAsCurl, window, cx| this.copy_as_curl(window, cx)))
+            .on_action(cx.listener(|this, _: &FormatRequest, window, cx| this.format_current(window, cx)))
             .on_action(cx.listener(|this, _: &SaveFile, window, cx| this.save(window, cx)))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 if let Some(ix) = this.current {
@@ -1580,6 +1609,7 @@ fn set_menus(cx: &mut App) {
             MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
             MenuItem::separator(),
             MenuItem::action("Find", Search),
+            MenuItem::action("Format", FormatRequest),
             MenuItem::separator(),
             MenuItem::action("Quick Fix…", QuickFix),
             MenuItem::action("Rename…", RenameSymbol),
@@ -1630,6 +1660,7 @@ fn commands() -> Vec<(&'static str, Box<dyn Action>)> {
         ("Cancel Running", Box::new(CancelRequests)),
         ("Paste cURL", Box::new(PasteCurl)),
         ("Copy as cURL", Box::new(CopyAsCurl)),
+        ("Format", Box::new(FormatRequest)),
         ("Insert File…", Box::new(InsertFile)),
         ("Next Environment", Box::new(NextEnvironment)),
         ("Go to File…", Box::new(GoToFile)),

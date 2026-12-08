@@ -61,6 +61,7 @@ fn defaults() -> Vec<Spec> {
         spec(key("alt-v"), PasteCurl, Editor),
         spec(key("shift-c"), CopyAsCurl, Editor),
         spec(key("i"), InsertFile, Editor),
+        spec("shift-alt-f", FormatRequest, Editor),
         spec("f2", RenameSymbol, Editor),
         // Live templates (gtr, ptr, …) and their fields; otherwise Tab indents as before.
         spec("tab", ExpandTemplate, Editor),
